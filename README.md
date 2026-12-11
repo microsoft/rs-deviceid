@@ -31,10 +31,15 @@ To release:
 2. A maintainer opens a PR from `release/next` to `main` (the workflow run summary has a link),
    and can edit the version or changelog on that branch.
 3. Another maintainer approves the release PR, and it is merged.
-4. After the merge, the workflow finds that the new version has no `vX.Y.Z` tag and starts the
-   release job. That job waits for approval of the `release` environment. A required reviewer
-   approves the deployment. The job then publishes to crates.io, pushes the tag, and creates the
-   GitHub release. Pushes with an already-tagged version do not request approval.
+4. After the merge, the workflow finds that the new version has no `vX.Y.Z` tag. It runs CI
+   (`rust.yml`) on the merge commit, and when CI succeeds it starts the release job. That job waits
+   for approval of the `release` environment. A required reviewer approves the deployment. The job
+   then publishes to crates.io, pushes the tag, and creates the GitHub release. Pushes with an
+   already-tagged version do not request approval.
+
+   If CI fails, the release job is skipped and no approval is requested. If the failure was
+   transient, re-run the failed jobs of the *Release-plz* run. If it needs a code fix, merge the
+   fix; that push starts a new *Release-plz* run for the new commit.
 
 **Updating an open release PR.** Each push to `main` regenerates and force-pushes `release/next`,
 then starts CI on it. If a release PR is open, it picks up the new commit, but:
@@ -65,8 +70,7 @@ One-time setup (requires repository admin and crates.io owner):
   *Allow administrators to bypass configured protection rules*.
 - **crates.io → deviceid → Settings → Trusted Publishing:** add a GitHub publisher with owner
   `microsoft`, repository `rs-deviceid`, workflow `release-plz.yml`, and environment `release`.
-- Optionally, require the `build` status check on `main` so that the release PR must pass CI before
-  merge.
+- `main` already requires the `build` status check, so the release PR must pass CI before merge.
 
 ## Trademarks
 
