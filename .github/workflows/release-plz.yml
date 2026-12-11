@@ -1,0 +1,98 @@
+name: Release-plz
+# No stored secrets: GitHub issues GITHUB_TOKEN automatically, and crates.io
+# Trusted Publishing exchanges a GitHub OIDC token for a short-lived publish token.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Request release environment approval only when Cargo.toml has a version without a release tag.
+  check-version:
+    name: Check for unreleased version
+    if: github.repository == 'microsoft/rs-deviceid'
+    runs-on: ubuntu-latest
+    outputs:
+      unreleased: ${{ steps.check.outputs.unreleased }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Compare Cargo.toml version with tags
+      id: check
+      shell: bash
+      run: |
+        version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "deviceid") | .version')
+        if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+          echo "v$version is already tagged"
+          echo "unreleased=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "v$version is not tagged"
+          echo "unreleased=true" >> "$GITHUB_OUTPUT"
+        fi
+
+  # Publish to crates.io, push the version tag, and create the GitHub release.
+  release-plz-release:
+    name: Release-plz release
+    needs: check-version
+    if: needs.check-version.outputs.unreleased == 'true'
+    runs-on: ubuntu-latest
+    # Must match the environment configured for the trusted publisher on crates.io.
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        toolchain: stable
+        build-warnings: ""
+    - name: Run release-plz
+      uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+      with:
+        command: release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Open or update the release PR with the next version and changelog.
+  release-plz-pr:
+    name: Release-plz PR
+    if: github.repository == 'microsoft/rs-deviceid'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        toolchain: stable
+        build-warnings: ""
+    - name: Run release-plz
+      uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+      with:
+        command: release-pr
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
