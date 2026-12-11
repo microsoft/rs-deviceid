@@ -1,0 +1,131 @@
+name: Release-plz
+# No stored secrets: GitHub issues GITHUB_TOKEN automatically, and crates.io
+# Trusted Publishing exchanges a GitHub OIDC token for a short-lived publish token.
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ "main" ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Request release environment approval only when Cargo.toml has a version without a release tag.
+  check-version:
+    name: Check for unreleased version
+    if: github.repository == 'microsoft/rs-deviceid'
+    runs-on: ubuntu-latest
+    outputs:
+      unreleased: ${{ steps.check.outputs.unreleased }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Compare Cargo.toml version with tags
+      id: check
+      shell: bash
+      run: |
+        version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "deviceid") | .version')
+        if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+          echo "v$version is already tagged"
+          echo "unreleased=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "v$version is not tagged"
+          echo "unreleased=true" >> "$GITHUB_OUTPUT"
+        fi
+
+  # Publish to crates.io, push the version tag, and create the GitHub release.
+  release-plz-release:
+    name: Release-plz release
+    needs: check-version
+    if: needs.check-version.outputs.unreleased == 'true'
+    runs-on: ubuntu-latest
+    # Must match the environment configured for the trusted publisher on crates.io.
+    environment: release
+    permissions:
+      contents: write
+      pull-requests: read
+      id-token: write
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        toolchain: stable
+        build-warnings: ""
+    - name: Run release-plz
+      uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+      with:
+        command: release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Push the next version and changelog to the release branch. The org does not allow
+  # GITHUB_TOKEN to open pull requests, so a maintainer opens the release PR from this branch.
+  release-plz-update:
+    name: Update release branch
+    if: github.repository == 'microsoft/rs-deviceid'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Start rust.yml on release/next.
+      actions: write
+    concurrency:
+      group: release-plz-update
+      cancel-in-progress: false
+    env:
+      RELEASE_BRANCH: release/next
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Install Rust toolchain
+      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+      with:
+        toolchain: stable
+        build-warnings: ""
+    # Build from crates.io sources with each tool's own Cargo.lock instead of downloading
+    # unverified prebuilt binaries. Versions match release-plz/action v0.5.149.
+    - name: Install cargo-semver-checks
+      run: cargo install cargo-semver-checks --version '~0.52' --locked
+    - name: Install release-plz
+      run: cargo install release-plz --version 0.5.0 --locked
+    - name: Update versions and changelog
+      run: release-plz update
+    - name: Push release branch
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+        if [ -z "$(git status --porcelain)" ]; then
+          echo "Nothing to release."
+          if git ls-remote --exit-code --heads "$remote" "$RELEASE_BRANCH" >/dev/null; then
+            git push "$remote" --delete "$RELEASE_BRANCH"
+          fi
+          exit 0
+        fi
+        version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "deviceid") | .version')
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git switch -c "$RELEASE_BRANCH"
+        git add -A
+        git commit -m "Release v$version"
+        git push --force "$remote" "HEAD:refs/heads/$RELEASE_BRANCH"
+        # Pushes made with GITHUB_TOKEN do not start CI on an open release PR, so start it here.
+        gh workflow run rust.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+        {
+          echo "Pushed \`$RELEASE_BRANCH\` for v$version and started CI on it."
+          echo "Open the release PR: https://github.com/${GITHUB_REPOSITORY}/compare/main...${RELEASE_BRANCH}?expand=1"
+        } >> "$GITHUB_STEP_SUMMARY"
