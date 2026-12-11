@@ -26,16 +26,30 @@ Releases are automated with [release-plz](https://release-plz.dev) in
 To release:
 
 1. On pushes to `main`, release-plz checks for changes to release. When it finds changes, it
-   force-pushes the `release/next` branch with the version bump and the `CHANGELOG.md` update.
-   When there is nothing to release, it deletes `release/next`.
+   force-pushes the `release/next` branch with the version bump and the `CHANGELOG.md` update,
+   and starts CI on that branch. When there is nothing to release, it deletes `release/next`.
 2. A maintainer opens a PR from `release/next` to `main` (the workflow run summary has a link),
-   and can edit the version or changelog on that branch. The next push to `main` overwrites
-   `release/next`, so merge or update the release PR soon after you open it.
+   and can edit the version or changelog on that branch.
 3. Another maintainer approves the release PR, and it is merged.
 4. After the merge, the workflow finds that the new version has no `vX.Y.Z` tag and starts the
    release job. That job waits for approval of the `release` environment. A required reviewer
    approves the deployment. The job then publishes to crates.io, pushes the tag, and creates the
    GitHub release. Pushes with an already-tagged version do not request approval.
+
+**Updating an open release PR.** Each push to `main` regenerates and force-pushes `release/next`,
+then starts CI on it. If a release PR is open, it picks up the new commit, but:
+
+- edits you made on `release/next` are lost; make them again, or merge the release PR before
+  other PRs;
+- an earlier approval no longer counts, so a maintainer must approve again.
+
+**Pending publish approvals.** Each push to `main` while the version is untagged requests a new
+`release` approval. Approve the one from the release PR merge. Reject the others: if one of them
+runs first, it publishes from a later commit of `main`. If one runs after the version is published,
+release-plz skips it.
+
+To recreate `release/next` without a new push to `main`, re-run the latest *Release-plz* workflow
+run on `main` from the Actions tab.
 
 Only maintainers can release: merging requires write access, and publishing requires approval
 from a `release` environment reviewer.

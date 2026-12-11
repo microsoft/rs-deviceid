@@ -76,6 +76,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Start rust.yml on release/next.
+      actions: write
     concurrency:
       group: release-plz-update
       cancel-in-progress: false
@@ -92,23 +94,19 @@ jobs:
       with:
         toolchain: stable
         build-warnings: ""
-    # Same tools and versions that release-plz/action v0.5.149 installs.
+    # Build from crates.io sources with each tool's own Cargo.lock instead of downloading
+    # unverified prebuilt binaries. Versions match release-plz/action v0.5.149.
     - name: Install cargo-semver-checks
-      uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-      with:
-        tool: cargo-semver-checks@0.52
-    - name: Install cargo-binstall
-      uses: cargo-bins/cargo-binstall@4d49f1d1ac88532b821c23d8f99c7ead3753d536 # v1.29.0
-      env:
-        BINSTALL_VERSION: 1.29.0
+      run: cargo install cargo-semver-checks --version '~0.52' --locked
     - name: Install release-plz
-      run: cargo-binstall release-plz@0.5.0 --force --strategies=crate-meta-data,compile --no-confirm
+      run: cargo install release-plz --version 0.5.0 --locked
     - name: Update versions and changelog
       run: release-plz update
     - name: Push release branch
       shell: bash
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
         if [ -z "$(git status --porcelain)" ]; then
@@ -125,7 +123,9 @@ jobs:
         git add -A
         git commit -m "Release v$version"
         git push --force "$remote" "HEAD:refs/heads/$RELEASE_BRANCH"
+        # Pushes made with GITHUB_TOKEN do not start CI on an open release PR, so start it here.
+        gh workflow run rust.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
         {
-          echo "Pushed \`$RELEASE_BRANCH\` for v$version."
+          echo "Pushed \`$RELEASE_BRANCH\` for v$version and started CI on it."
           echo "Open the release PR: https://github.com/${GITHUB_REPOSITORY}/compare/main...${RELEASE_BRANCH}?expand=1"
         } >> "$GITHUB_STEP_SUMMARY"
