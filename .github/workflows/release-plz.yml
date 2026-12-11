@@ -68,17 +68,19 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Open or update the release PR with the next version and changelog.
-  release-plz-pr:
-    name: Release-plz PR
+  # Push the next version and changelog to the release branch. The org does not allow
+  # GITHUB_TOKEN to open pull requests, so a maintainer opens the release PR from this branch.
+  release-plz-update:
+    name: Update release branch
     if: github.repository == 'microsoft/rs-deviceid'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     concurrency:
-      group: release-plz-${{ github.ref }}
+      group: release-plz-update
       cancel-in-progress: false
+    env:
+      RELEASE_BRANCH: release/next
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,9 +92,40 @@ jobs:
       with:
         toolchain: stable
         build-warnings: ""
-    - name: Run release-plz
-      uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+    # Same tools and versions that release-plz/action v0.5.149 installs.
+    - name: Install cargo-semver-checks
+      uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
       with:
-        command: release-pr
+        tool: cargo-semver-checks@0.52
+    - name: Install cargo-binstall
+      uses: cargo-bins/cargo-binstall@4d49f1d1ac88532b821c23d8f99c7ead3753d536 # v1.29.0
+      env:
+        BINSTALL_VERSION: 1.29.0
+    - name: Install release-plz
+      run: cargo-binstall release-plz@0.5.0 --force --strategies=crate-meta-data,compile --no-confirm
+    - name: Update versions and changelog
+      run: release-plz update
+    - name: Push release branch
+      shell: bash
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+        if [ -z "$(git status --porcelain)" ]; then
+          echo "Nothing to release."
+          if git ls-remote --exit-code --heads "$remote" "$RELEASE_BRANCH" >/dev/null; then
+            git push "$remote" --delete "$RELEASE_BRANCH"
+          fi
+          exit 0
+        fi
+        version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "deviceid") | .version')
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git switch -c "$RELEASE_BRANCH"
+        git add -A
+        git commit -m "Release v$version"
+        git push --force "$remote" "HEAD:refs/heads/$RELEASE_BRANCH"
+        {
+          echo "Pushed \`$RELEASE_BRANCH\` for v$version."
+          echo "Open the release PR: https://github.com/${GITHUB_REPOSITORY}/compare/main...${RELEASE_BRANCH}?expand=1"
+        } >> "$GITHUB_STEP_SUMMARY"

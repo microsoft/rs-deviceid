@@ -25,11 +25,13 @@ Releases are automated with [release-plz](https://release-plz.dev) in
 
 To release:
 
-1. On pushes to `main`, release-plz checks for changes to release. When it finds changes, it opens
-   or updates a release PR that bumps the version and updates `CHANGELOG.md`.
-2. When the workflow opens or updates the release PR, a maintainer selects
-   **Approve workflows to run** on the PR to start CI.
-3. A maintainer reviews and merges the release PR.
+1. On pushes to `main`, release-plz checks for changes to release. When it finds changes, it
+   force-pushes the `release/next` branch with the version bump and the `CHANGELOG.md` update.
+   When there is nothing to release, it deletes `release/next`.
+2. A maintainer opens a PR from `release/next` to `main` (the workflow run summary has a link),
+   and can edit the version or changelog on that branch. The next push to `main` overwrites
+   `release/next`, so merge or update the release PR soon after you open it.
+3. Another maintainer approves the release PR, and it is merged.
 4. After the merge, the workflow finds that the new version has no `vX.Y.Z` tag and starts the
    release job. That job waits for approval of the `release` environment. A required reviewer
    approves the deployment. The job then publishes to crates.io, pushes the tag, and creates the
@@ -38,14 +40,15 @@ To release:
 Only maintainers can release: merging requires write access, and publishing requires approval
 from a `release` environment reviewer.
 
+The workflow does not open the release PR itself because the `microsoft` organization does not
+allow `GITHUB_TOKEN` to create pull requests.
+
 One-time setup (requires repository admin and crates.io owner):
 
-- **GitHub → Settings → Actions → General:** enable *Allow GitHub Actions to create and approve
-  pull requests*.
 - **GitHub → Settings → Environments:** create `release`, add the maintainers (or a maintainer
   team) as *Required reviewers*, and allow only `main` under *Deployment branches and tags*.
-  Leave *Prevent self-review* off so a maintainer can approve a release they started. Disable
-  administrator bypass if releases must always receive reviewer approval.
+  Leave *Prevent self-review* off so a maintainer can approve a release they started. Turn off
+  *Allow administrators to bypass configured protection rules*.
 - **crates.io → deviceid → Settings → Trusted Publishing:** add a GitHub publisher with owner
   `microsoft`, repository `rs-deviceid`, workflow `release-plz.yml`, and environment `release`.
 - Optionally, require the `build` status check on `main` so that the release PR must pass CI before
