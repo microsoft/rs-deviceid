@@ -10,6 +10,8 @@ on:
   # release-plz.yml starts this after it updates release/next, because pushes made with
   # GITHUB_TOKEN do not trigger pull_request runs.
   workflow_dispatch:
+  # release-plz.yml calls this before it publishes a release.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always

@@ -38,10 +38,18 @@ jobs:
           echo "unreleased=true" >> "$GITHUB_OUTPUT"
         fi
 
+  # Run CI in this workflow, so that the release job can depend on it and the release environment
+  # approval is requested only for a commit that passed CI.
+  ci:
+    name: CI
+    needs: check-version
+    if: needs.check-version.outputs.unreleased == 'true'
+    uses: ./.github/workflows/rust.yml
+
   # Publish to crates.io, push the version tag, and create the GitHub release.
   release-plz-release:
     name: Release-plz release
-    needs: check-version
+    needs: [check-version, ci]
     if: needs.check-version.outputs.unreleased == 'true'
     runs-on: ubuntu-latest
     # Must match the environment configured for the trusted publisher on crates.io.
